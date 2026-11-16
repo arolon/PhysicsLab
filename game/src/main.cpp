@@ -7,15 +7,8 @@
 
 const unsigned int TARGET_FPS = 60;
 float frame = 0;
-//float time;
 
-//int x = 600;
-//int y = 400;
-//
-//float amplitude = 50.0f;
-//float frequency = 5.0f;
-
-Vector2 birdPosition, velocity, launchPosition;
+Vector2 velocity, launchPosition;
 float launchSpeed = 100.0f;
 float launchAngle = 45.0f;
 
@@ -36,10 +29,23 @@ class Collider {
 public:
 	virtual ColliderShape GetShape() = 0;
 	virtual void Draw() = 0;
-
+	virtual ~Collider() = default;
 };
 
-class Circle : public Collider {
+class PhysicsBody : public Collider
+{
+public:
+	Vector2 position;
+	Vector2 velocity;
+	float mass = 1.0f;
+	float drag = 0.0f;
+	//float radius = 20.0f;
+	Color initialColor = BLUE;
+	float gravityScale = 1.0f;
+	Color color = initialColor;
+};
+
+class Circle : public PhysicsBody {
 public:
 	float radius;
 
@@ -52,16 +58,11 @@ public:
 	}
 
 	void Draw() override {
-		// Draw the circle at the origin with a default color
-		DrawCircleV({ 0, 0 }, radius, BLUE);
-	}
-
-	void Draw(Vector2 position, Color color) {
 		DrawCircleV(position, radius, color);
 	}
 };
 
-class HalfPlane : public Collider {
+class HalfPlane : public PhysicsBody {
 public:
 	Vector2 normal;
 
@@ -74,78 +75,56 @@ public:
 	}
 
 	void Draw() override {
-
-	}
-
-	void Draw(Vector2 position, Color planeColor = GRAY, Color normalColor = RED) {
 		Vector2 tangent = { -normal.y, normal.x };
 		float planeLength = 2000.0f;
 		Vector2 planeStart = position + (tangent * -planeLength);
 		Vector2 planeEnd = position + (tangent * planeLength);
-		DrawLineEx(planeStart, planeEnd, 2.0f, planeColor);
+		DrawLineEx(planeStart, planeEnd, 2.0f, color);
 
 		float normalLength = 50.0f;
 		Vector2 normalEnd = position + (normal * -normalLength);
-		DrawLineEx(position, normalEnd, 2.0f, normalColor);
-
-		DrawCircleV(position, 3.0f, normalColor);
+		DrawLineEx(position, normalEnd, 2.0f, color);
+		DrawCircleV(position, 3.0f, color);
 	}
 };
 
-class PhysicsBody 
-{
-public:
-	Vector2 position;
-	Vector2 velocity;
-	float mass = 1.0f;
-	float drag = 0.0f;
-	//float radius = 20.0f;
-	Color initialColor = BLUE;
-	float gravityScale = 1.0f;
-	Color color = initialColor;
-
-	Collider* collider = nullptr;
-};
-
-bool ResolveCollisionCircle(PhysicsBody& a, PhysicsBody& b) {
-	Vector2 displacement = b.position - a.position;
+bool ResolveCollisionCircle(Circle* a, Circle* b) {
+	Vector2 displacement = b->position - a->position;
 	float distance = Vector2Length(displacement);
 
-	float radA = ((Circle*)a.collider)->radius;
-	float radB = ((Circle*)b.collider)->radius;
+	float radA = a->radius;
+	float radB = b->radius;
 	float overlap = radA + radB - distance;
 	if (overlap > 0) {
 		float mtv = Vector2LengthSqr(displacement) / distance * overlap;
-		a.velocity -= displacement * (mtv / distance);
-		b.velocity += displacement * (mtv / distance);
+		a->velocity -= displacement * (mtv / distance);
+		b->velocity += displacement * (mtv / distance);
 		return true;
 	}
 	return false;
 }
 
-//PhysicsBody bird = { {100, 700}, {0, 0}, 1.0f };
-bool isOverlappingCircleCircle(PhysicsBody a, PhysicsBody b) {
-	Vector2 displacement = b.position - a.position;
+bool isOverlappingCircleCircle(Circle* a, Circle* b) {
+	Vector2 displacement = b->position - a->position;
 	float distance = Vector2LengthSqr(displacement);
-
-	float radA = ((Circle*)a.collider)->radius;
-	float radB = ((Circle*)b.collider)->radius;
+	float radA = a->radius;
+	float radB = b->radius;
 	float sumRadius = radA + radB;
 	return distance < sumRadius * sumRadius;
 }
 
-bool isOverlappingCircleHalfPlane(PhysicsBody circle, PhysicsBody halfplane) {
-	Vector2 displacement = halfplane.position - circle.position;
-	float dot = Vector2DotProduct(displacement, ((HalfPlane*)halfplane.collider)->normal);
-	return dot < ((Circle*)circle.collider)->radius;
+bool isOverlappingCircleHalfPlane(Circle* circle, HalfPlane* halfplane) {
+	Vector2 displacement = halfplane->position - circle->position;
+	float dot = Vector2DotProduct(displacement, halfplane->normal);
+	return dot < circle->radius;
 }
 
-bool resolveCollisionCircleHalfPlane(PhysicsBody& circle, PhysicsBody& halfplane) {
-	Vector2 displacement = halfplane.position - circle.position;
-	float distance = Vector2DotProduct(displacement, ((HalfPlane*)halfplane.collider)->normal);
-	float overlap = ((Circle*)circle.collider)->radius - distance;
+bool resolveCollisionCircleHalfPlane(Circle* circle, HalfPlane* halfplane) {
+	Vector2 displacement = halfplane->position - circle->position;
+	float distance = Vector2DotProduct(displacement, halfplane->normal);
+	float overlap = circle->radius - distance;
 	if (overlap >= 0) {
-		circle.position -= ((HalfPlane*)halfplane.collider)->normal * overlap;
+		circle->position -= halfplane->normal * overlap;
 		return true;
 	}
 	return false;
@@ -175,12 +154,12 @@ class PhysicsWorld
 {
 public:
     Vector2 gravity = { 0, 9.81f };
-    std::vector<PhysicsBody> bodies;
+    std::vector<PhysicsBody*> bodies;
     const float FIXED_DELTA_TIME = 1.0f / (float)TARGET_FPS;
 	float frame = 0.0f, time;
 	Bounds2D bounds;
 
-	void addBody(PhysicsBody body) {
+	void addBody(PhysicsBody* body) {
 		bodies.push_back(body);
 	}
 
@@ -196,13 +175,13 @@ public:
 		//Update positions
 		for (int i = 0; i < bodies.size(); i++)
 		{
-			bodies[i].velocity += gravity * FIXED_DELTA_TIME * bodies[i].gravityScale;
-			bodies[i].position += bodies[i].velocity * FIXED_DELTA_TIME;
+			bodies[i]->velocity += gravity * FIXED_DELTA_TIME * bodies[i]->gravityScale;
+			bodies[i]->position += bodies[i]->velocity * FIXED_DELTA_TIME;
 
-			bodies[i].velocity *= 1.0f - bodies[i].drag * FIXED_DELTA_TIME;
-			bodies[i].color = bodies[i].initialColor;
+			bodies[i]->velocity *= 1.0f - bodies[i]->drag * FIXED_DELTA_TIME;
+			bodies[i]->color = bodies[i]->initialColor;
 
-			if (!bounds.isInside(bodies[i].position))
+			if (!bounds.isInside(bodies[i]->position))
 			{
 				deleteBody(i);
 			}
@@ -213,25 +192,29 @@ public:
 		{
 			for (int j = i + 1; j < bodies.size(); j++)
 			{
-				if (bodies[i].collider->GetShape() == CIRCLE && bodies[j].collider->GetShape() == CIRCLE && ResolveCollisionCircle(bodies[i], bodies[j]))
+				PhysicsBody* bodyA = bodies[i];
+				PhysicsBody* bodyB = bodies[j];
+				ColliderShape shapeA = bodyA->GetShape();
+				ColliderShape shapeB = bodyB->GetShape();
+				bool collided = false;
+				if (shapeA == CIRCLE && shapeB == CIRCLE)
 				{
-					bodies[i].color = RED;
-					bodies[j].color = RED;
+					collided = ResolveCollisionCircle(static_cast<Circle*>(bodyA), static_cast<Circle*>(bodyB));
+				}
+				else if (shapeA == CIRCLE && shapeB == HALFPLANE)
+				{
+					collided = resolveCollisionCircleHalfPlane(static_cast<Circle*>(bodyA), static_cast<HalfPlane*>(bodyB));
+				}
+				else if (shapeA == HALFPLANE && shapeB == CIRCLE)
+				{
+					collided = resolveCollisionCircleHalfPlane(static_cast<Circle*>(bodyB), static_cast<HalfPlane*>(bodyA));
+				}
 
-				}
-				if (bodies[i].collider->GetShape() == CIRCLE && bodies[j].collider->GetShape() == HALFPLANE && resolveCollisionCircleHalfPlane(bodies[i], bodies[j]))
+				if (collided)
 				{
-					bodies[i].color = YELLOW;
-					bodies[j].color = YELLOW;
-				} else if (bodies[i].collider->GetShape() == HALFPLANE && bodies[j].collider->GetShape() == CIRCLE && resolveCollisionCircleHalfPlane(bodies[j], bodies[i]))
-				{
-					bodies[i].color = YELLOW;
-					bodies[j].color = YELLOW;
+					bodyA->color = RED;
+					bodyB->color = RED;
 				}
-				/*else {
-					bodies[i].color = GREEN;
-					bodies[j].color = GREEN;
-				}*/
 			}
 		}
 	}
@@ -239,16 +222,7 @@ public:
 	void Draw() {
 		for (int i = 0; i < bodies.size(); i++)
 		{
-			if (bodies[i].collider && bodies[i].collider->GetShape() == CIRCLE)
-			{
-				((Circle*)bodies[i].collider)->Draw(bodies[i].position, bodies[i].color);
-
-				//DrawCircleV(bodies[i].position, ((Circle*)bodies[i].collider)->radius, bodies[i].color);
-			}
-			else if (bodies[i].collider && bodies[i].collider->GetShape() == HALFPLANE)
-			{
-				((HalfPlane*)bodies[i].collider)->Draw(bodies[i].position, bodies[i].color);
-			}
+			bodies[i]->Draw();
 		}
 	}
 
@@ -264,10 +238,18 @@ int main()
 
 	/*PhysicsBody target = { { 1000, 700 }, { 0, 0 }, 1.0f, 0.0f, YELLOW, 0.0f };
 	target.collider = new Circle(50.0f);
-	world.bodies.push_back(target);*/
+	world.bodies.push_back(target);
+	{ 500, 500 }, { 0, 0 }, 1.0f, 0.0f, RED, 0.0f);
+	*/
 
-	PhysicsBody ground = { { 500, 500 }, { 0, 0 }, 1.0f, 0.0f, RED, 0.0f };
-	ground.collider = new HalfPlane({499,499});
+	HalfPlane* ground = new HalfPlane({ 499,499 });
+	ground->position = { 500, 500 };
+	ground->initialColor = YELLOW;
+	ground->velocity = { 0, 0 };
+	ground->mass = 1.0f;
+	ground->drag = 0.0f;
+	ground->gravityScale = 0.0f;
+
 	world.bodies.push_back(ground);
 
     while (!WindowShouldClose())
@@ -300,33 +282,16 @@ int main()
 			
         if (IsKeyPressed(KEY_SPACE))
         {
-			//bird.position = launchPosition;
-			//bird.velocity = velocity;
 			Color bodyColor = { GetRandomValue(0, 255), GetRandomValue(0, 255), GetRandomValue(0, 255), 255 };
 			float radius = GetRandomValue(10, 50);
-			PhysicsBody newBody = { launchPosition, velocity, 1.0f, 0.0f, bodyColor };
-			newBody.collider = new Circle(radius);
-			world.bodies.push_back(newBody);
-			
+			Circle* newCircle = new Circle(radius);
+			newCircle->position = launchPosition;
+			newCircle->velocity = velocity;
+			newCircle->initialColor = bodyColor;
+			world.bodies.push_back(newCircle);
         }
         world.Update();
         world.Draw();
-
-
-        /*bird.velocity.y += gravity * deltaTime;
-		bird.position += bird.velocity * deltaTime;
-		DrawCircleV(bird.position, 20, BLUE);*/
-
-        /*frame += 1;
-        time = frame * delta;
-
-        DrawText(TextFormat("Time: %.2f", time), 1000, 20, 25, LIGHTGRAY);
-			
-		DrawCircle(x, y, 50, RED);
-		x = x + ((-1 * sinf(frequency * time)) * frequency * amplitude * delta);
-        y = y + (cosf(frequency * time) * frequency * amplitude * delta);*/
-
-        /*GuiSliderBar(Rectangle{60, 5, 1000, 10}, "Time", TextFormat("%.2f", time), &frame, 0, 240);*/
 
         EndDrawing();
     }
