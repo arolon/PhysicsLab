@@ -41,6 +41,7 @@ public:
 	float mass = 1.0f;
 	float drag = 0.0f;
 	float kFriction = 0.0f;
+	float restitution = 1.0f; // bounciness! 1 = superball forever, 0 = wet pancake splat
 	//float radius = 20.0f;
 	Color initialColor = BLUE;
 	float gravityScale = 1.0f;
@@ -66,10 +67,11 @@ public:
 
 	void Draw() override {
 		DrawCircleV(position, radius, color);
-		DrawLineEx(position, position + gravityForce * 2.0f, 3.0f, PURPLE);
-		DrawLineEx(position, position + normalForce * 2.0f, 3.0f, GREEN);
-		DrawLineEx(position, position + frictionForce * 2.0f, 3.0f, ORANGE);
-		DrawLineEx(position, position + velocity * 2.0f, 3.0f, RED);
+		// scaled down so the arrows dont poke out of my monitor
+		DrawLineEx(position, position + gravityForce * 0.25f, 3.0f, PURPLE);
+		DrawLineEx(position, position + normalForce * 0.25f, 3.0f, GREEN);
+		DrawLineEx(position, position + frictionForce * 0.25f, 3.0f, ORANGE);
+		DrawLineEx(position, position + velocity * 0.5f, 3.0f, RED);
 	}
 };
 
@@ -106,10 +108,32 @@ bool ResolveCollisionCircle(Circle* a, Circle* b) {
 	float radA = a->radius;
 	float radB = b->radius;
 	float overlap = radA + radB - distance;
-	if (overlap > 0) {
-		float mtv = Vector2LengthSqr(displacement) / distance * overlap;
-		a->velocity -= displacement * (mtv / distance);
-		b->velocity += displacement * (mtv / distance);
+	if (overlap > 0.0f && distance > 0.0001f) {
+		Vector2 normal = displacement / distance; 
+		float invMassA = a->mass > 0.0f ? 1.0f / a->mass : 0.0f;
+		float invMassB = b->mass > 0.0f ? 1.0f / b->mass : 0.0f;
+		float invMassSum = invMassA + invMassB;
+
+		if (invMassSum > 0.0f) {
+			// POV of A: how fast is B coming at me?
+			Vector2 relVel = b->velocity - a->velocity;
+			float velAlongNormal = Vector2DotProduct(relVel, normal);
+			// only bonk if they are actually moving TOWARD each other (< 0)
+			if (velAlongNormal < 0.0f) {
+				float e = fminf(a->restitution, b->restitution); // least bouncy ball wins
+				// both balls get the SAME momentum kick j, just opposite directions!
+				float j = -(1.0f + e) * velAlongNormal / invMassSum;
+				Vector2 impulse = normal * j;
+				a->velocity -= impulse * invMassA; // A gets pushed back (scaled by 1/mA)
+				b->velocity += impulse * invMassB; // B gets pushed forward (scaled by 1/mB)
+
+				// std::cout << "Bonk! j = " << j << " | dP_A = " << -j << " | dP_B = " << j << std::endl;
+			}
+		}
+
+		// Position resolution (MTV) - split 50/50 so they stop hugging each other
+		a->position -= normal * (overlap * 0.5f);
+		b->position += normal * (overlap * 0.5f);
 		return true;
 	}
 	return false;
@@ -135,17 +159,22 @@ bool resolveCollisionCircleHalfPlane(Circle* circle, HalfPlane* halfplane, float
 	float distance = Vector2DotProduct(displacement, halfplane->normal);
 	float overlap = circle->radius - distance;
 	if (overlap >= -0.05f) {
-		Vector2 surfaceNormal = halfplane->normal * -1.0f;
+		Vector2 surfaceNormal = halfplane->normal * -1.0f; // flip it so it points UP out of the floor
 		if (overlap > 0.0f) {
-			circle->position += surfaceNormal * overlap;
+			circle->position += surfaceNormal * overlap; // shove ball out of the floor
 		}
 		float velIntoPlane = Vector2DotProduct(circle->velocity, surfaceNormal);
 		if (velIntoPlane < 0.0f) {
-			circle->velocity -= surfaceNormal * velIntoPlane;
+			float e = fminf(circle->restitution, halfplane->restitution);
+			// tiny speed cutoff so resting balls dont do annoying micro-jitter forever
+			if (fabsf(velIntoPlane) < 2.5f) e = 0.0f;
+			// floor has infinite mass so 100% of the bounce goes into the ball!
+			circle->velocity -= surfaceNormal * ((1.0f + e) * velIntoPlane);
 		}
 
+		// only apply normal + friction forces if the ball is chillin on the floor, not launching upward
 		float fgDotN = Vector2DotProduct(circle->gravityForce, surfaceNormal);
-		if (fgDotN < 0.0f) {
+		if (fgDotN < 0.0f && Vector2DotProduct(circle->velocity, surfaceNormal) <= 1.0f) {
 			float normalMag = -fgDotN;
 			circle->normalForce = surfaceNormal * normalMag;
 
@@ -198,7 +227,7 @@ public:
 class PhysicsWorld
 {
 public:
-    Vector2 gravity = { 0, 9.81f };
+    Vector2 gravity = { 0, 100.0f };
     std::vector<PhysicsBody*> bodies;
     const float FIXED_DELTA_TIME = 1.0f / (float)TARGET_FPS;
 	float frame = 0.0f, time;
@@ -258,7 +287,7 @@ public:
 
 			bodies[i]->velocity *= 1.0f - bodies[i]->drag * FIXED_DELTA_TIME;
 
-			if (i > 4 && !bounds.isInside(bodies[i]->position))
+			if (i > 2 && !bounds.isInside(bodies[i]->position))
 			{
 				deleteBody(i);
 			}
@@ -289,47 +318,78 @@ int main()
 	*/
 
 	HalfPlane* ground = new HalfPlane({ 0, 1 });
-	ground->position = { 600, 500 };
+	ground->position = { 600, 550 };
 	ground->initialColor = BLACK;
 	ground->velocity = { 0, 0 };
 	ground->mass = 1.0f;
 	ground->drag = 0.0f;
 	ground->gravityScale = 0.0f;
 
-	world.bodies.push_back(ground);
+	Circle* sphere1 = new Circle(20.0f);
+	sphere1->initialColor = RED;
+	sphere1->kFriction = 0.0f;
 
-	Circle* greenSphere = new Circle(20.0f);
-	greenSphere->position = { 300, 480 };
-	greenSphere->velocity = { 0, 0 };
-	greenSphere->mass = 2.0f;
-	greenSphere->kFriction = 0.8f;
-	greenSphere->initialColor = GREEN;
+	Circle* sphere2 = new Circle(20.0f);
+	sphere2->initialColor = BLUE;
+	sphere2->kFriction = 0.0f;
 
-	Circle* yellowSphere = new Circle(20.0f);
-	yellowSphere->position = { 480, 480 };
-	yellowSphere->velocity = { 0, 0 };
-	yellowSphere->mass = 8.0f;
-	yellowSphere->kFriction = 0.8f;
-	yellowSphere->initialColor = YELLOW;
+	int scenario = 1;
+	float mass1 = 2.0f, mass2 = 2.0f;
+	Vector2 initVel1 = { 0, 0 }, initVel2 = { 0, 0 };
+	float restitution = 1.0f;
 
-	Circle* redSphere = new Circle(20.0f);
-	redSphere->position = { 680, 480 };
-	redSphere->velocity = { 0, 0 };
-	redSphere->mass = 2.0f;
-	redSphere->kFriction = 0.1f;
-	redSphere->initialColor = RED;
+	auto restartScenario = [&]() {
+		world.bodies.clear();
+		groundAngle = 0.0f;
+		ground->normal = { 0, 1 };
+		ground->restitution = restitution;
+		world.bodies.push_back(ground);
 
-	Circle* blueSphere = new Circle(20.0f);
-	blueSphere->position = { 860, 480 };
-	blueSphere->velocity = { 0, 0 };
-	blueSphere->mass = 8.0f;
-	blueSphere->kFriction = 0.1f;
-	blueSphere->initialColor = BLUE;
+		sphere1->mass = mass1;
+		sphere1->velocity = initVel1;
+		sphere1->restitution = restitution;
+		sphere2->mass = mass2;
+		sphere2->velocity = initVel2;
+		sphere2->restitution = restitution;
 
-	world.bodies.push_back(greenSphere);
-	world.bodies.push_back(yellowSphere);
-	world.bodies.push_back(redSphere);
-	world.bodies.push_back(blueSphere);
+		if (scenario == 1) {
+			// Scenario 1: Bouncy ball
+			// TEST 1a: Restitution = 1.0 -> should bounce right back up to y = 250 forever
+			// TEST 1b: Restitution = 0.6 -> each bounce gets smaller until it chills on the floor
+			// TEST 1c: Restitution = 0.0 -> dead splat, zero bounce
+			sphere1->radius = 20.0f;
+			sphere1->position = { 600, 250 };
+			world.bodies.push_back(sphere1);
+		}
+		else if (scenario == 2) {
+			// Scenario 2: Pool Table Collision
+			// TEST 2a (Equal mass): m1 = 2, m2 = 2, v1x = 180, v2x = 0 -> Red stops dead (v=0), Blue steals all speed (v=180)
+			// TEST 2b (Heavy hits light): m1 = 8, m2 = 2 -> Red slows to 90, Blue blasts off at 240 (check p: both changed by 480!)
+			// TEST 2c (Light hits heavy): m1 = 2, m2 = 8 -> Red bounces backwards (-90), Blue barely budges (60) (both dP = 480!)
+			// TEST 2d (Inelastic): Restitution = 0.0, m1 = 2, m2 = 2 -> both stick together moving at half speed (90)
+			sphere1->radius = 20.0f;
+			sphere2->radius = 20.0f;
+			sphere1->position = { 350, ground->position.y - sphere1->radius };
+			sphere2->position = { 650, ground->position.y - sphere2->radius };
+			world.bodies.push_back(sphere1);
+			world.bodies.push_back(sphere2);
+		}
+		else if (scenario == 3) {
+			// Scenario 3: Galilean Cannon (big chonky ball on bottom, smol ball on top)
+			// tiny 3px gap so big ball hits the floor FIRST, bounces UP, then uppercuts smol ball to the moon
+			// TEST 3a: m1 = 8, m2 = 2 -> Blue launches way higher than where it started!
+			// TEST 3b: m1 = 20, m2 = 0.5 -> Blue enters low Earth orbit (goodbye little buddy)
+			// TEST 3c: m1 = 2, m2 = 2 -> equal mass, much less dramatic bounce
+			sphere1->radius = 30.0f;
+			sphere2->radius = 15.0f;
+			sphere1->position = { 600, 320 };
+			sphere2->position = { 600, 320 - sphere1->radius - sphere2->radius - 3.0f };
+			world.bodies.push_back(sphere1);
+			world.bodies.push_back(sphere2);
+		}
+	};
+
+	restartScenario();
 
     while (!WindowShouldClose())
     {
@@ -337,33 +397,38 @@ int main()
 
         ClearBackground(SKYBLUE);
 
-        GuiSlider(Rectangle{100,5,250,20}, "Launch Speed", TextFormat("%.2f", launchSpeed), &launchSpeed, 1, 200);
-        GuiSlider(Rectangle{100,30,250,20}, "Launch Angle", TextFormat("%.2f", launchAngle), &launchAngle, -90, 90);
-        GuiSlider(Rectangle{ 100,60,250,20 }, "Gravity", TextFormat("%.2f", world.gravity.y), &world.gravity.y, -20.0f, 20.0f);
-        GuiSlider(Rectangle{ 100,90,250,20 }, "Gravity in X", TextFormat("%.2f", world.gravity.x), &world.gravity.x, -20.0f, 20.0f);
-        GuiSlider(Rectangle{ 100,120,250,20 }, "Ground Angle", TextFormat("%.1f", groundAngle), &groundAngle, -60.0f, 60.0f);
+        GuiSlider(Rectangle{ 100, 5, 220, 20 }, "Gravity", TextFormat("%.1f", world.gravity.y), &world.gravity.y, -50.0f, 200.0f);
+        GuiSlider(Rectangle{ 100, 30, 220, 20 }, "Ground Angle", TextFormat("%.1f", groundAngle), &groundAngle, -60.0f, 60.0f);
+        GuiSlider(Rectangle{ 100, 55, 220, 20 }, "Restitution", TextFormat("%.2f", restitution), &restitution, 0.0f, 1.0f);
 
-        GuiSlider(Rectangle{ 500,5,180,20 }, "Red Mass", TextFormat("%.1f", redSphere->mass), &redSphere->mass, 0.5f, 20.0f);
-        GuiSlider(Rectangle{ 500,30,180,20 }, "Green Mass", TextFormat("%.1f", greenSphere->mass), &greenSphere->mass, 0.5f, 20.0f);
-        GuiSlider(Rectangle{ 500,55,180,20 }, "Blue Mass", TextFormat("%.1f", blueSphere->mass), &blueSphere->mass, 0.5f, 20.0f);
-        GuiSlider(Rectangle{ 500,80,180,20 }, "Yellow Mass", TextFormat("%.1f", yellowSphere->mass), &yellowSphere->mass, 0.5f, 20.0f);
+        GuiSlider(Rectangle{ 520, 5, 180, 20 }, "Ball 1 Mass", TextFormat("%.1f", mass1), &mass1, 0.5f, 20.0f);
+        GuiSlider(Rectangle{ 520, 30, 180, 20 }, "Ball 1 Vel X", TextFormat("%.0f", initVel1.x), &initVel1.x, -300.0f, 300.0f);
+        GuiSlider(Rectangle{ 520, 55, 180, 20 }, "Ball 1 Vel Y", TextFormat("%.0f", initVel1.y), &initVel1.y, -300.0f, 300.0f);
 
-        GuiSlider(Rectangle{ 860,5,180,20 }, "Red kFriction", TextFormat("%.2f", redSphere->kFriction), &redSphere->kFriction, 0.0f, 2.0f);
-        GuiSlider(Rectangle{ 860,30,180,20 }, "Green kFriction", TextFormat("%.2f", greenSphere->kFriction), &greenSphere->kFriction, 0.0f, 2.0f);
-        GuiSlider(Rectangle{ 860,55,180,20 }, "Blue kFriction", TextFormat("%.2f", blueSphere->kFriction), &blueSphere->kFriction, 0.0f, 2.0f);
-        GuiSlider(Rectangle{ 860,80,180,20 }, "Yellow kFriction", TextFormat("%.2f", yellowSphere->kFriction), &yellowSphere->kFriction, 0.0f, 2.0f);
+        GuiSlider(Rectangle{ 880, 5, 180, 20 }, "Ball 2 Mass", TextFormat("%.1f", mass2), &mass2, 0.5f, 20.0f);
+        GuiSlider(Rectangle{ 880, 30, 180, 20 }, "Ball 2 Vel X", TextFormat("%.0f", initVel2.x), &initVel2.x, -300.0f, 300.0f);
+        GuiSlider(Rectangle{ 880, 55, 180, 20 }, "Ball 2 Vel Y", TextFormat("%.0f", initVel2.y), &initVel2.y, -300.0f, 300.0f);
 
-        ground->normal = Vector2Rotate({ 0, 1 }, groundAngle * DEG2RAD);
-
-        if (IsKeyPressed(KEY_R)) {
-            Vector2 surfaceNormal = ground->normal * -1.0f;
-            Vector2 tangent = { ground->normal.y, -ground->normal.x };
-            greenSphere->position = ground->position + tangent * -300.0f + surfaceNormal * greenSphere->radius;
-            yellowSphere->position = ground->position + tangent * -120.0f + surfaceNormal * yellowSphere->radius;
-            redSphere->position = ground->position + tangent * 80.0f + surfaceNormal * redSphere->radius;
-            blueSphere->position = ground->position + tangent * 260.0f + surfaceNormal * blueSphere->radius;
-            greenSphere->velocity = yellowSphere->velocity = redSphere->velocity = blueSphere->velocity = { 0, 0 };
+        if (GuiButton(Rectangle{ 20, 85, 120, 25 }, "1: Bouncy Ball")) {
+            scenario = 1; mass1 = 2.0f; initVel1 = { 0, 0 };
+            restartScenario();
         }
+        if (GuiButton(Rectangle{ 145, 85, 120, 25 }, "2: Pool Table")) {
+            scenario = 2; mass1 = 2.0f; mass2 = 2.0f; initVel1 = { 180, 0 }; initVel2 = { 0, 0 };
+            restartScenario();
+        }
+        if (GuiButton(Rectangle{ 270, 85, 130, 25 }, "3: Galilean")) {
+            scenario = 3; mass1 = 8.0f; mass2 = 2.0f; initVel1 = { 0, 0 }; initVel2 = { 0, 0 };
+            restartScenario();
+        }
+        if (GuiButton(Rectangle{ 405, 85, 100, 25 }, "Restart (R)") || IsKeyPressed(KEY_R)) {
+            restartScenario();
+        }
+
+        sphere1->mass = mass1;
+        sphere2->mass = mass2;
+        sphere1->restitution = sphere2->restitution = ground->restitution = restitution;
+        ground->normal = Vector2Rotate({ 0, 1 }, groundAngle * DEG2RAD);
 
         if (IsKeyDown(KEY_UP)) {
 			launchPosition.y -= launchPositionAdjustment * GetFrameTime();
@@ -376,7 +441,10 @@ int main()
 		DrawCircleV(launchPosition, 20, RED);
         DrawLineEx(launchPosition, launchPosition + velocity, 2, RED);
 
-        DrawText("Press R to Reset Spheres", 500, 115, 20, BLACK);
+        DrawText(TextFormat("Ball 1 (Red): v=(%.1f, %.1f)  p=(%.1f, %.1f)", sphere1->velocity.x, sphere1->velocity.y, sphere1->mass * sphere1->velocity.x, sphere1->mass * sphere1->velocity.y), 20, 120, 18, RED);
+        if (scenario != 1) {
+            DrawText(TextFormat("Ball 2 (Blue): v=(%.1f, %.1f)  p=(%.1f, %.1f)", sphere2->velocity.x, sphere2->velocity.y, sphere2->mass * sphere2->velocity.x, sphere2->mass * sphere2->velocity.y), 20, 142, 18, BLUE);
+        }
         DrawRectangle(0, 750, 1200, 50, GREEN);
         DrawText("Game Physics - Alvaro Rolon 101538323!", 10, 760, 25, RED);
 

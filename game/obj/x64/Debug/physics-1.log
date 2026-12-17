@@ -1,8 +1,8 @@
 ﻿  main.cpp
-D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(287,40): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
-D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(287,26): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
-D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(392,38): warning C4838: conversion from 'int' to 'unsigned char' requires a narrowing conversion
-D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(392,62): warning C4838: conversion from 'int' to 'unsigned char' requires a narrowing conversion
-D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(392,86): warning C4838: conversion from 'int' to 'unsigned char' requires a narrowing conversion
-D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(393,17): warning C4244: 'initializing': conversion from 'int' to 'float', possible loss of data
+D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(310,40): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(310,26): warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
+D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(454,38): warning C4838: conversion from 'int' to 'unsigned char' requires a narrowing conversion
+D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(454,62): warning C4838: conversion from 'int' to 'unsigned char' requires a narrowing conversion
+D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(454,86): warning C4838: conversion from 'int' to 'unsigned char' requires a narrowing conversion
+D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\game\src\main.cpp(455,17): warning C4244: 'initializing': conversion from 'int' to 'float', possible loss of data
   physics-1.vcxproj -> D:\Docs\GDev\3\GamePhysics\G2005_Physics_F2026\bin\Debug\physics-1.exe
